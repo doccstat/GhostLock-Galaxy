@@ -61,23 +61,16 @@ entry remains unchanged until the new target is independently validated.
 
 This repository is a fork of
 [wxxsfxyzm/GhostLock-Galaxy](https://github.com/wxxsfxyzm/GhostLock-Galaxy).
-Relative to upstream `d082c2d`, the only functional change is the `SM-F956U1`
-target described above; the complete diff is kept as a single patch in
-[`docs/upstream-f956u1.patch`](docs/upstream-f956u1.patch), so it can be
-reviewed, applied, or proposed upstream as one unit. The patch does not contain
-`docs/upstream-f956u1.patch` itself.
+The original `SM-F956U1` port against upstream `d082c2d` is retained in
+[`docs/upstream-f956u1.patch`](docs/upstream-f956u1.patch). This historical
+patch excludes subsequent extractor fixes; it is not the complete current
+diff. Apply it only to the upstream base, not to this already-patched checkout.
 
 ```bash
 git apply -p1 docs/upstream-f956u1.patch
 ```
 
-Regenerate the patch from the upstream commit with:
-
-```bash
-git diff d082c2d -- . ':(exclude)docs/upstream-f956u1.patch' > docs/upstream-f956u1.patch
-```
-
-Contents of the patch:
+Contents of the historical patch:
 
 - `src/devices/f956u1-ues4dzg3/offsets.h` adds the validated `SM-F956U1` /
   `F956U1UES4DZG3` target, and `src/devices/offsets.h` registers it.
@@ -149,9 +142,23 @@ python tools/extract_target.py `
   --out offsets.h
 ```
 
+The extractor handles numeric Samsung release banners, uniquely mangled local
+function symbols, and the 5.15 `struct page.slab_cache` overlay. Conflicting
+exact symbols remain unresolved. The `STRUCT_OFFSETS_5_15` template was measured
+only on SM-R965U kernel `5.15.180-33003255-abR965USQS2CZF5`; validate every
+layout against the target's own BTF. This does not register or enable Watch6
+support. Exynos has no Qualcomm XBL map, so its physical load address also
+requires independent verification.
+
+Run the synthetic, offline extractor tests (no firmware or device required):
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py' -v
+```
+
 ### pselect route feasibility
 
-`core_sys_select` copies only 3 x `FDS_BYTES(nfds)` of user fd_set data onto the kernel stack (qwords 0..14 for nfds=320). The futex waiter must land inside that controllable zone: waiter start word + 11 (lock field) <= 14, i.e. the derived shift (waiter offset from the fd_set in qwords) must be <= 3, or task/lock fall into the kernel-zeroed tail and the route cannot work. The script fails with a clear error when the layout is infeasible.
+`core_sys_select` copies only 3 x `FDS_BYTES(nfds)` of user fd_set data onto the kernel stack (qwords 0..14 for nfds=320). The futex waiter must land inside that controllable zone: waiter start word + 11 (lock field) <= 14, i.e. the derived shift (waiter offset from the fd_set in qwords) must be <= 3, or task/lock fall into the kernel-zeroed tail and the route cannot work. The script fails with a clear error when the measured layout is infeasible, including negative or non-qword overlap, instead of falling back to a heuristic. Waiter candidates must have real field stores; conflicting candidates remain unresolved. Missing or unrecognized disassembly still uses the existing warned heuristic, so generated headers are candidates, not proof of runtime support.
 
 ## Further details & contributions
 

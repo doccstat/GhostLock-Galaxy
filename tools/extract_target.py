@@ -200,7 +200,10 @@ class BootImage:
         return cls(path, raw)
 
     def release(self) -> str | None:
-        match = re.search(rb"Linux version ([^\x00\r\n ]+)", self.kernel)
+        # Require a version that starts with a digit so we do not pick up a
+        # format string such as "Linux version %s (%s)" that some Samsung
+        # kernels embed in other strings.
+        match = re.search(rb"Linux version ([0-9][^\x00\r\n ]+)", self.kernel)
         return match.group(1).decode("ascii", "replace") if match else None
 
     def embedded_btf(self) -> bytes | None:
@@ -462,6 +465,26 @@ def unique(symbols: dict[str, set[int]], name: str) -> int | None:
     return next(iter(values)) if len(values) == 1 else None
 
 
+def unique_function(symbols: dict[str, set[int]], name: str) -> int | None:
+    """Resolve a function symbol, tolerating LLVM local-name mangling.
+
+    Clang appends suffixes such as ``.llvm.<hash>``, ``.isra.<n>``, or
+    ``.constprop.<n>`` to file-local helpers (notably on CFI builds like
+    Samsung's 5.15 Exynos kernel).  Accept a unique mangled address only when
+    the bare name is absent; conflicting exact symbols must stay unresolved.
+    """
+    if name in symbols:
+        return unique(symbols, name)
+    matches: set[int] = set()
+    for symbol_name, values in symbols.items():
+        base, _, suffix = symbol_name.partition(".")
+        if base == name and suffix.split(".")[0] in (
+            "llvm", "isra", "constprop", "part",
+        ):
+            matches.update(values)
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 def find_data_symbol(
     symbols: dict[str, set[int]], types: dict[str, set[str]], exact: str,
     fragments: tuple[str, ...] = (),
@@ -598,7 +621,7 @@ def resolve_symbols(
     for name, symbols_for_field in FUNCTIONS.items():
         result[name] = next(
             (addr for sym in symbols_for_field
-             if (addr := unique(symbols, sym)) is not None),
+             if (addr := unique_function(symbols, sym)) is not None),
             None,
         )
     result["off_slide_loggers_0_1"] = (
@@ -896,12 +919,30 @@ def derive_pselect_layout(
         r"\badd\s+(x\d+),\s*sp,\s*#0x([0-9a-f]+)", dis["futex_wait"], re.I
     ):
         imm = int(imm_text, 16)
-        if re.search(
-            rf"\badd\s+x\d+,\s*{re.escape(reg)},\s*#0x{pi_tree:x}\b",
-            dis["futex_wait"], re.I,
+        # The address of the pi_tree field is materialised into a register
+        # distinct from the waiter base; a self-referential add xD,xD offsets a
+        # tree node rather than naming the waiter local.
+        if any(
+            dest.lower() != reg.lower()
+            for dest in re.findall(
+                rf"\badd\s+(x\d+),\s*{re.escape(reg)},\s*#0x{pi_tree:x}\b",
+                dis["futex_wait"], re.I,
+            )
         ):
             waiter_candidates.append((reg.lower(), imm))
     waiter_candidates = list(dict.fromkeys(waiter_candidates))
+    if len(waiter_candidates) > 1:
+        # Disambiguate by the waiter's wake_state store: a real rt_mutex_waiter
+        # local is written at (base + wake_state) as well as (base + pi_tree).
+        narrowed = [
+            (reg, imm) for reg, imm in waiter_candidates
+            if re.search(
+                rf"\b(?:str|stp)\s+[^\n]*\[sp,\s*#0x{imm + wake_state:x}\]",
+                dis["futex_wait"], re.I,
+            )
+        ]
+        if len(narrowed) == 1:
+            waiter_candidates = narrowed
     if len(waiter_candidates) != 1:
         raise ExtractError(
             f"futex waiter stack local not unique: {waiter_candidates}"
@@ -913,7 +954,10 @@ def derive_pselect_layout(
         names["futex_wait"],
     )
     for required in (waiter_local, waiter_local + wake_state):
-        if not re.search(rf"\[sp,\s*#0x{required:x}\]", dis["futex_wait"], re.I):
+        if not re.search(
+            rf"\b(?:str|stp)\s+[^\n]*\[sp,\s*#0x{required:x}\]",
+            dis["futex_wait"], re.I,
+        ):
             raise ExtractError(
                 f"futex waiter candidate 0x{waiter_local:x} not cross-validated "
                 f"by a real field store at 0x{required:x}"
@@ -972,7 +1016,7 @@ def derive_pselect_layout(
     futex_waiter = -sum(frames[key] for key in futex_chain) + waiter_local
     delta = futex_waiter - pselect_word0
     if delta < 0 or delta % 8:
-        raise ExtractError(f"pselect/futex overlap is not a non-negative qword: {delta}")
+        raise InfeasibleError(f"pselect/futex overlap is not a non-negative qword: {delta}")
     shift = delta // 8
     if shift > 16:
         raise InfeasibleError(
@@ -1180,7 +1224,11 @@ def resolve_structs(btf: Btf) -> dict[str, int | None]:
         ("struct_page_type", "page_type"),
     ):
         result[macro] = btf.field("page", field_name)
+    # 5.15 keeps the SLUB metadata in struct page's slab overlay; 6.1+ expose a
+    # dedicated struct slab.
     result["struct_slab_cache"] = btf.field("slab", "slab_cache")
+    if result["struct_slab_cache"] is None:
+        result["struct_slab_cache"] = btf.field("page", "slab_cache")
     result["struct_mm_struct"] = btf.size("mm_struct")
     return result
 
@@ -1234,11 +1282,15 @@ def device_header_path(name: str) -> Path:
 
 
 def kernel_struct_macro(release: str | None) -> str:
-    """STRUCT_OFFSETS_6_12 for 6.12+ kernels, STRUCT_OFFSETS_6_6 otherwise."""
+    """Pick the STRUCT_OFFSETS_* family for a kernel release."""
     if release:
         match = re.match(r"^(\d+)\.(\d+)", release)
-        if match and tuple(map(int, match.groups())) >= (6, 12):
-            return "STRUCT_OFFSETS_6_12"
+        if match:
+            major, minor = map(int, match.groups())
+            if (major, minor) >= (6, 12):
+                return "STRUCT_OFFSETS_6_12"
+            if major == 5 and minor == 15:
+                return "STRUCT_OFFSETS_5_15"
     return "STRUCT_OFFSETS_6_6"
 
 

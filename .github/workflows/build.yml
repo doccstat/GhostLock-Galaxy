@@ -25,6 +25,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Test offset extractor
+        run: python3 -m unittest discover -s tools -p 'test_*.py' -v
+
       - name: Set up JDK
         uses: actions/setup-java@v5
         with:

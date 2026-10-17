@@ -19,15 +19,15 @@
 ## 本仓库相对上游的改动
 
 本仓库 fork 自 [wxxsfxyzm/GhostLock-Galaxy](https://github.com/wxxsfxyzm/GhostLock-Galaxy)。
-相对上游 `d082c2d`，功能性改动只有 `SM-F956U1` 目标；全部差异以单个补丁保存在
-[`docs/upstream-f956u1.patch`](docs/upstream-f956u1.patch)，便于一次性审阅、应用，
-或在将来直接向上游提交。该补丁本身不包含 `docs/upstream-f956u1.patch`。
+最初相对上游 `d082c2d` 的 `SM-F956U1` 移植保存在
+[`docs/upstream-f956u1.patch`](docs/upstream-f956u1.patch)。该历史补丁不包含后续
+提取器修正，不再代表当前全部差异；仅应应用到原始上游基线，不能重复应用到本仓库。
 
 ```bash
 git apply -p1 docs/upstream-f956u1.patch
 ```
 
-补丁内容：
+历史补丁内容：
 
 - 新增并注册已在真机验证的 `SM-F956U1` / `F956U1UES4DZG3` 目标
   （`src/devices/f956u1-ues4dzg3/offsets.h`、`src/devices/offsets.h`）。
@@ -94,9 +94,22 @@ python tools/extract_target.py `
   --out offsets.h
 ```
 
+提取器兼容以数字开头的 Samsung 内核版本、地址唯一的编译器改名局部函数，以及
+5.15 的 `struct page.slab_cache` 布局；原名符号地址冲突时不会改用别名猜测。
+`STRUCT_OFFSETS_5_15` 仅测量自 SM-R965U 的
+`5.15.180-33003255-abR965USQS2CZF5`，其他内核必须对照自己的 BTF 验证。
+这些修正不注册或启用 Watch6 支持；Exynos 没有 Qualcomm XBL 内存映射，
+物理加载地址也需独立确认。
+
+离线合成测试不需要固件或连接设备：
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py' -v
+```
+
 ### pselect 路线可行性
 
-`core_sys_select` 只把 3 份 `FDS_BYTES(nfds)` 的用户 fd_set 拷到内核栈（nfds=320 时为 qword 0..14）。futex waiter 必须落在该可控区：waiter 起始字 + 11（lock 字段）≤ 14，即推导 shift（waiter 相对 fd_set 的 qword 偏移）≤ 3，否则 task/lock 落在内核清零区，路线不可行。脚本在推导出不可行布局时会直接报错。
+`core_sys_select` 只把 3 份 `FDS_BYTES(nfds)` 的用户 fd_set 拷到内核栈（nfds=320 时为 qword 0..14）。futex waiter 必须落在该可控区：waiter 起始字 + 11（lock 字段）≤ 14，即推导 shift（waiter 相对 fd_set 的 qword 偏移）≤ 3，否则 task/lock 落在内核清零区，路线不可行。脚本在测得不可行布局（含负数或非 qword 对齐的重叠）时会直接报错，而非回退猜测。waiter 候选必须有实际字段写入，候选冲突时保持未解析。缺失或无法识别的反汇编仍会使用已有的带警告启发式，因此生成的头文件只是候选，不能证明运行时可用。
 
 ## 更多详情与贡献
 

@@ -24,6 +24,7 @@ struct kernel_offsets {
   uint32_t task_pi_lock, task_pi_waiters, task_pi_top_task, task_pi_blocked_on;
   uint32_t task_pid, task_tgid, task_atomic_flags;
   uint32_t task_real_cred, task_cred, task_comm, task_tasks, task_seccomp;
+  uint32_t task_usage;
 
   /* Kernel-family base addresses and layouts; 0 uses target.h/common.h. */
   uint64_t kimage_text_base, vmemmap_start;
@@ -82,6 +83,17 @@ struct kernel_offsets {
   .task_pid = 0x618, .task_tgid = 0x61C,                                       \
   .task_atomic_flags = 0x5D8, .task_real_cred = 0x818, .task_cred = 0x820,     \
   .task_comm = 0x830, .task_tasks = 0x550, .task_seccomp = 0x8E8
+
+/* Measured from SM-R965U 5.15.180-33003255-abR965USQS2CZF5 BTF.
+ * Other 5.15 builds require independent layout validation. */
+#define STRUCT_OFFSETS_5_15                                                     \
+  .task_prio = 0x7C, .task_normal_prio = 0x84, .task_sched_task_group = 0x400, \
+  .task_pi_lock = 0x884, .task_pi_waiters = 0x898,                             \
+  .task_pi_top_task = 0x8A8, .task_pi_blocked_on = 0x8B0,                      \
+  .task_pid = 0x5D8, .task_tgid = 0x5DC,                                       \
+  .task_atomic_flags = 0x598, .task_real_cred = 0x790, .task_cred = 0x798,     \
+  .task_comm = 0x7A8, .task_tasks = 0x4D0, .task_seccomp = 0x860,                \
+  .task_usage = 0x38
 
 #define STRUCT_OFFSETS_6_1                                                     \
   .task_prio = 0x84, .task_normal_prio = 0x8C, .task_sched_task_group = 0x348, \
