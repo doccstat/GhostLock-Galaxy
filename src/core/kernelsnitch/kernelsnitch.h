@@ -149,7 +149,8 @@ static void __increase(struct kernelsnitch_shared_state *ks, size_t id, size_t a
 #define AVERAGE (1<<3)
 static int __compare(const void *a, const void *b)
 {
-    return (*(size_t *)a - *(size_t *)b);
+    size_t x = *(const size_t *)a, y = *(const size_t *)b;
+    return (x < y) ? -1 : ((x > y) ? 1 : 0);
 }
 
 /**
