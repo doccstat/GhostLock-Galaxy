@@ -101,15 +101,16 @@ python tools/extract_target.py `
 这些修正不注册或启用 Watch6 支持；Exynos 没有 Qualcomm XBL 内存映射，
 物理加载地址也需独立确认。
 
-离线提取器和计时比较器测试需要 Python 3 以及名为 `cc` 的主机 C 编译器，
+离线提取器、计时比较器和运行时偏移测试需要 Python 3 以及名为 `cc` 的主机 C 编译器，
 不需要固件或连接设备：
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py' -v
 ```
 
-比较器测试仅编译纯比较函数，使用包含大数差值和重复值的合成样本；
-不执行计时测量、KernelSnitch 扫描或提权载荷。
+原生测试仅编译纯比较函数或偏移头文件，验证样本排序和配置中的 `task_usage`
+偏移选择；未指定覆盖值时仍回退到 `0x40`。不执行计时测量、KernelSnitch 扫描
+或提权载荷，也不能证明支持新设备。
 
 ### pselect 路线可行性
 

@@ -150,16 +150,17 @@ layout against the target's own BTF. This does not register or enable Watch6
 support. Exynos has no Qualcomm XBL map, so its physical load address also
 requires independent verification.
 
-Run the offline extractor and timing-comparator tests (Python 3 and a host C
-compiler named `cc`; no firmware or device required):
+Run the offline extractor, timing-comparator and runtime-offset tests (Python 3
+and a host C compiler named `cc`; no firmware or device required):
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py' -v
 ```
 
-The comparator check compiles only the pure comparison function and exercises
-synthetic samples, including large differences and duplicate values. It does not
-run timing measurements, KernelSnitch scans or the root payload.
+The native checks compile only the pure comparator or offset headers. They cover
+sample ordering and per-profile `task_usage` selection, including the unchanged
+`0x40` fallback when no override is supplied. They do not run timing measurements,
+KernelSnitch scans or the root payload, or establish support for another device.
 
 ### pselect route feasibility
 

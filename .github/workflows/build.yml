@@ -25,7 +25,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Test offline extractor and timing comparator
+      - name: Test offline regressions
         run: python3 -m unittest discover -s tools -p 'test_*.py' -v
 
       - name: Set up JDK
